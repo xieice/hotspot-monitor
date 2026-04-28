@@ -7,13 +7,15 @@
 import sys
 import socket
 import requests
+import subprocess
+import re
 from collections import deque
 
 from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPen, QFont
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QLabel, QVBoxLayout,
-    QHBoxLayout, QGridLayout, QFrame
+    QHBoxLayout, QGridLayout, QFrame, QPushButton
 )
 
 import pyqtgraph as pg
@@ -23,7 +25,7 @@ import pyqtgraph as pg
 # 配置
 # =========================
 PORT = 5000
-TIMEOUT = 0.25
+TIMEOUT = 0.6
 MAX_POINTS = 40
 
 
@@ -33,12 +35,21 @@ MAX_POINTS = 40
 class ScanThread(QThread):
     found = pyqtSignal(str)
     info = pyqtSignal(str)
+
+    def __init__(self, gateway=None):
+        super().__init__()
+        self.gateway = gateway
+
     def run(self):
-        common_ips = [
-            "192.168.122.1", 
-            "10.3.78.30",
+        common_ips = []
+
+        # 优先扫描当前无线网关
+        if self.gateway:
+            common_ips.append(self.gateway)
+
+        # 备用热点地址
+        common_ips += [
             "192.168.122.24",
-            "10.80.162.140",
             "192.168.43.1",
             "192.168.3.1",
             "192.168.1.1",
@@ -52,7 +63,7 @@ class ScanThread(QThread):
 
             try:
                 url = f"http://{ip}:{PORT}"
-                r = requests.get(url, timeout=0.6)
+                r = requests.get(url, timeout=TIMEOUT)
 
                 if r.status_code == 200:
                     self.found.emit(url)
@@ -63,29 +74,6 @@ class ScanThread(QThread):
 
         self.info.emit("❌ 未找到手机设备，请检查手机端服务")
 
-        # -----------------------------
-        # 保留原全网段扫描（默认注释禁用）
-        # -----------------------------
-        """
-        try:
-            local_ip = socket.gethostbyname(socket.gethostname())
-            base = ".".join(local_ip.split(".")[:3])
-
-            for i in range(1, 255):
-                ip = f"{base}.{i}"
-                url = f"http://{ip}:{PORT}"
-
-                try:
-                    r = requests.get(url, timeout=TIMEOUT)
-                    if r.status_code == 200:
-                        self.found.emit(url)
-                        return
-                except:
-                    pass
-        except:
-            pass
-        """
-
 
 # =========================
 # 圆环电量组件
@@ -94,7 +82,7 @@ class CircleBattery(QWidget):
     def __init__(self):
         super().__init__()
         self.value = 0
-        self.setMinimumSize(180, 180)
+        self.setMinimumSize(190, 190)
 
     def setValue(self, val):
         self.value = val
@@ -200,7 +188,7 @@ class Window(QWidget):
         self.temp_history = deque(maxlen=MAX_POINTS)
 
         self.setWindowTitle("📱 HotPot监控中心 Ultra")
-        self.resize(1280, 820)
+        self.resize(1280, 860)
 
         self.setStyleSheet("""
         QWidget{
@@ -212,14 +200,47 @@ class Window(QWidget):
 
         self.init_ui()
 
-        # 先打开程序，再后台扫描
+        # 打开界面后自动扫描
         QTimer.singleShot(300, self.scan_server)
 
+        # 3分钟自动刷新
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_data)
-        self.timer.start(3000)
+        self.timer.start(180000)
 
+    # ---------------------
+    # 获取无线网关IP
+    # ---------------------
+    def get_gateway_ip(self):
+        try:
+            result = subprocess.check_output(
+                "ipconfig",
+                shell=True,
+                encoding="gbk",
+                errors="ignore"
+            )
+
+            blocks = result.split("无线局域网适配器 WLAN:")
+
+            if len(blocks) > 1:
+                wlan = blocks[1]
+
+                m = re.search(
+                    r"默认网关[^\d]*([\d\.]+)",
+                    wlan
+                )
+
+                if m:
+                    return m.group(1)
+
+        except:
+            pass
+
+        return None
+
+    # ---------------------
     # 状态提醒
+    # ---------------------
     def show_info(self, text):
         self.status.setText(text)
 
@@ -239,6 +260,23 @@ class Window(QWidget):
         """)
         main.addWidget(title)
 
+        # 手动刷新按钮
+        self.btn = QPushButton("🔄 立即获取")
+        self.btn.setStyleSheet("""
+        QPushButton{
+            background:#00aa88;
+            color:white;
+            font-size:18px;
+            padding:12px;
+            border-radius:12px;
+        }
+        QPushButton:hover{
+            background:#00ccaa;
+        }
+        """)
+        self.btn.clicked.connect(self.update_data)
+        main.addWidget(self.btn)
+
         body = QHBoxLayout()
 
         left = QVBoxLayout()
@@ -246,7 +284,7 @@ class Window(QWidget):
         self.batteryCircle = CircleBattery()
         left.addWidget(self.batteryCircle)
 
-        self.status = QLabel("正在连接设备...")
+        self.status = QLabel("等待连接设备...")
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status.setStyleSheet("""
             font-size:18px;
@@ -275,9 +313,9 @@ class Window(QWidget):
         right.addWidget(self.c6, 2, 1)
 
         body.addLayout(right, 2)
-
         main.addLayout(body)
 
+        # 图表
         self.graph = pg.PlotWidget()
         self.graph.setBackground("#111")
         self.graph.showGrid(x=True, y=True)
@@ -299,7 +337,12 @@ class Window(QWidget):
     # 扫描服务器
     # ---------------------
     def scan_server(self):
-        self.scan = ScanThread()
+        gateway = self.get_gateway_ip()
+
+        if gateway:
+            self.status.setText(f"📶 已识别网关 {gateway}")
+
+        self.scan = ScanThread(gateway)
         self.scan.found.connect(self.server_found)
         self.scan.info.connect(self.show_info)
         self.scan.start()
@@ -309,6 +352,9 @@ class Window(QWidget):
         self.status.setText("🟢 已连接手机设备")
         self.c5.setValue(url.replace("http://", ""), "#00ff88")
 
+        # 连接成功后立即刷新一次
+        self.update_data()
+
     # ---------------------
     # 更新数据
     # ---------------------
@@ -316,6 +362,7 @@ class Window(QWidget):
         from datetime import datetime
 
         if not self.api:
+            self.scan_server()
             return
 
         try:
@@ -324,7 +371,6 @@ class Window(QWidget):
 
             battery = data.get("percentage", 0)
             temp = data.get("temperature", 0)
-            charge = data.get("status", "")
 
             self.batteryCircle.setValue(battery)
             self.c1.setValue("在线", "#00ff88")
@@ -360,7 +406,6 @@ class Window(QWidget):
             self.c1.setValue("离线", "#ff4444")
             self.status.setText("🔴 连接断开，自动重连中...")
             self.api = None
-            self.scan_server()
 
 
 # =========================
