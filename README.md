@@ -1,4 +1,4 @@
-# 📱 Android 热点监控中心：Ultra X 旗舰版
+# 📱 Android 热点监控中心：Ultra X 
 
 > **全系统数据透视的终极方案** —— 基于 **Python + Flask + psutil** 打造，配合 Windows 桌面端的毛玻璃拟态面板，实时掌握安卓热点机的每一项核心状态。
 
@@ -21,7 +21,7 @@
 
 # 📲 一、 安卓端部署（数据源采集）
 
-为了完美适配旗舰版的各项数据源，手机端需要通过 `psutil` 和 `termux-api` 联合采集硬件信息。
+为了完美适配各项数据源，手机端需要通过 `psutil` 和 `termux-api` 联合采集硬件信息。
 
 ### 1. 安装系统环境
 打开手机端 **Termux**，依次执行以下命令：
@@ -34,7 +34,7 @@ pkg install python termux-api -y
 
 # 安装 Python 依赖（Flask 用于 Web 服务，psutil 用于读取系统底层数据）
 pip install flask psutil
-2. 编写旗舰版接口服务
+2. 编写接口服务
 在 Termux 中创建项目文件夹并写入代码：
 
 Bash
@@ -45,7 +45,7 @@ nano app.py
 
 Python
 # app.py
-# 安卓手机端旗舰版（Termux运行）
+# 安卓手机端（Termux运行）
 
 from flask import Flask, jsonify
 import subprocess
@@ -185,7 +185,7 @@ python app.py
 看到 Running on http://0.0.0.0:5000 字样即代表手机端接口启动成功，静待桌面端拉取数据。
 
 💻 二、 Windows 端部署（UI 面板）
-1. 安装旗舰版 UI 依赖
+1. 安装 UI 依赖
 在你的 Windows 电脑上打开 CMD 或 PowerShell 执行：
 
 Bash
